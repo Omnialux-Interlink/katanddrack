@@ -535,7 +535,11 @@ export function renderGothicSealCanvas(saveData) {
 
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(plaqueX, plaqueY, plaqueW, plaqueH, 6);
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(plaqueX, plaqueY, plaqueW, plaqueH, 6);
+  } else {
+    ctx.rect(plaqueX, plaqueY, plaqueW, plaqueH);
+  }
   ctx.fillStyle = plaqueGrad;
   ctx.fill();
   ctx.lineWidth = 1.8;
@@ -700,8 +704,32 @@ export async function readSaveFromPngFile(file) {
  */
 export function applyLoadedGameState(
   saveData,
-  { playerState, playerController, world, combatSystem, mountSystem, potionSystem, hud, mathCurriculum }
+  {
+    playerState,
+    playerController,
+    world,
+    combatSystem,
+    mountSystem,
+    potionSystem,
+    hud,
+    mathCurriculum,
+    shopSystem = null,
+    puzzleRooms = null,
+    enemyManager = null,
+  }
 ) {
+  // 0. Close any open gameplay modals & clear stale in-flight projectiles before restoring
+  if (shopSystem) {
+    shopSystem.closeShop({ relockPointer: false });
+    shopSystem.suppressReopen(1.8);
+  }
+  if (puzzleRooms && typeof puzzleRooms.closeActiveModal === 'function') {
+    puzzleRooms.closeActiveModal();
+  }
+  if (combatSystem && typeof combatSystem.clearProjectiles === 'function') {
+    combatSystem.clearProjectiles();
+  }
+
   // 1. Clear active temporary potion effects & dismount cleanly before repositioning
   if (potionSystem) {
     potionSystem.resetEffects();
@@ -738,9 +766,12 @@ export function applyLoadedGameState(
       : 0;
   playerController.restorePositionFromSave(resolvedSafePos, resolvedYaw);
 
-  // 6. Sync equipped weapon/offhand meshes & HUD immediately
+  // 6. Sync equipped weapon/offhand meshes, enemy grace cooldowns & HUD immediately
   if (combatSystem) {
     combatSystem.syncWeaponState();
+  }
+  if (enemyManager && typeof enemyManager.resetCombatCooldowns === 'function') {
+    enemyManager.resetCombatCooldowns(1.2);
   }
   if (hud) {
     hud.setHealth(playerState.currentHealth, playerState.maxHealth);

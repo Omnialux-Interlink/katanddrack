@@ -63,9 +63,11 @@ export class GameEngine {
 
     // Subtle dark metallic environment reflections for blackened steel & wrought iron
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envRenderTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    const envScene = new RoomEnvironment();
+    this.envRenderTarget = pmrem.fromScene(envScene, 0.04);
     this.scene.environment = this.envRenderTarget.texture;
     this.scene.environmentIntensity = 0.14;
+    envScene.dispose();
     pmrem.dispose();
 
     // 3. Camera
@@ -118,9 +120,16 @@ export class GameEngine {
     };
     this._onContextRestored = () => {
       this.contextLost = false;
+      this._lastTimestamp = performance.now();
+    };
+    this._onVisibilityChange = () => {
+      if (!document.hidden) {
+        this._lastTimestamp = performance.now();
+      }
     };
 
     window.addEventListener('resize', this._onResize);
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
     this.renderer.domElement.addEventListener('webglcontextlost', this._onContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this._onContextRestored);
 
@@ -349,15 +358,13 @@ export class GameEngine {
       arr[i + 1] += 0.22 * dt;
       arr[i + 2] += Math.cos(this.elapsedTime * 0.35 + i) * 0.15 * dt;
 
-      // Wrap relative to targetPos
-      if (arr[i] - targetPos.x > spanX * 0.5) arr[i] -= spanX;
-      else if (arr[i] - targetPos.x < -spanX * 0.5) arr[i] += spanX;
-
-      if (arr[i + 1] - targetPos.y > spanY * 0.65) arr[i + 1] -= spanY;
-      else if (arr[i + 1] - targetPos.y < -spanY * 0.35) arr[i + 1] += spanY;
-
-      if (arr[i + 2] - targetPos.z > spanZ * 0.5) arr[i + 2] -= spanZ;
-      else if (arr[i + 2] - targetPos.z < -spanZ * 0.5) arr[i + 2] += spanZ;
+      // Modular wrap relative to targetPos so long teleports / save loads stay instantly populated
+      const rx = ((((arr[i] - targetPos.x + spanX * 0.5) % spanX) + spanX) % spanX) - spanX * 0.5;
+      const ry = ((((arr[i + 1] - targetPos.y + spanY * 0.35) % spanY) + spanY) % spanY) - spanY * 0.35;
+      const rz = ((((arr[i + 2] - targetPos.z + spanZ * 0.5) % spanZ) + spanZ) % spanZ) - spanZ * 0.5;
+      arr[i] = targetPos.x + rx;
+      arr[i + 1] = targetPos.y + ry;
+      arr[i + 2] = targetPos.z + rz;
     }
     posAttr.needsUpdate = true;
 
@@ -572,6 +579,7 @@ export class GameEngine {
   dispose() {
     this.stop();
     window.removeEventListener('resize', this._onResize);
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
     this.renderer.domElement.removeEventListener('webglcontextlost', this._onContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this._onContextRestored);
 
@@ -583,7 +591,17 @@ export class GameEngine {
     this.starField.material.dispose();
     this.motes.geometry.dispose();
     this.motes.material.dispose();
+    if (this.moonLight && typeof this.moonLight.dispose === 'function') this.moonLight.dispose();
+    if (this.hemiLight && typeof this.hemiLight.dispose === 'function') this.hemiLight.dispose();
+    if (this.fillLight && typeof this.fillLight.dispose === 'function') this.fillLight.dispose();
+    for (let i = 0; i < this.torchLightPool.length; i++) {
+      if (typeof this.torchLightPool[i].dispose === 'function') {
+        this.torchLightPool[i].dispose();
+      }
+    }
     this.envRenderTarget.dispose();
+    if (this.bloomPass && typeof this.bloomPass.dispose === 'function') this.bloomPass.dispose();
+    if (this.outputPass && typeof this.outputPass.dispose === 'function') this.outputPass.dispose();
     this.composer.dispose();
     this.renderer.dispose();
 

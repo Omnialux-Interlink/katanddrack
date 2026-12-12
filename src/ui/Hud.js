@@ -538,6 +538,9 @@ export class Hud {
   }
 
   _openModal(mode) {
+    if (this._inputState && this._inputState.isPaused() && !this._modalBackdrop) {
+      return;
+    }
     if (this._modalBackdrop) {
       this._unmountModal();
     }

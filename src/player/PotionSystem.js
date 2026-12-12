@@ -168,6 +168,10 @@ export class PotionSystem {
   resetEffects() {
     this._restoreCatMaterials();
     this._visualMode = 'none';
+    this._jumpEmitTimer = 0;
+    this._invulnEmitTimer = 0;
+    this._flyEmitTimer = 0;
+    this._fireEmitTimer = 0;
     for (let i = this._particles.length - 1; i >= 0; i--) {
       const p = this._particles[i];
       this.rootGroup.remove(p.mesh);
@@ -336,6 +340,8 @@ export class PotionSystem {
         }
       }
     }
+
+    if (paused) return;
 
     // Update & recycle all active potion particles
     for (let i = this._particles.length - 1; i >= 0; i--) {

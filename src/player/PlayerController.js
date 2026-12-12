@@ -435,6 +435,18 @@ export class PlayerController {
       }
     }
 
+    const cp = this.world.worldState?.activeCheckpoint?.position;
+    if (
+      cp &&
+      Number.isFinite(cp.x) &&
+      Number.isFinite(cp.y) &&
+      Number.isFinite(cp.z) &&
+      this.world.hasWalkableSurfaceAt(cp.x, cp.z)
+    ) {
+      this.lastSafePosition.copy(cp);
+      return this.lastSafePosition;
+    }
+
     return this.lastSafePosition;
   }
 
@@ -462,6 +474,7 @@ export class PlayerController {
     this.invulnTimer = 0;
     this.knockbackTimer = 0;
     this._turnBank = 0;
+    this._prevVisualYaw = this.visualYaw;
     this._landSpringPos = 0;
     this._landSpringVel = 0;
     this._pelvisScaleY = 1.0;
@@ -498,7 +511,8 @@ export class PlayerController {
 
     if (Number.isFinite(yaw)) {
       this.yaw = yaw;
-      this.facingYaw = yaw;
+      this.visualYaw = yaw;
+      this._prevVisualYaw = yaw;
       this.pitch = -0.14;
       this.rig.root.rotation.y = yaw;
     }
@@ -707,7 +721,7 @@ export class PlayerController {
   _integrateAndCollide(dt, colliders) {
     const r = this.radius;
     const h = this.height;
-    const prevY = this.position.y;
+    let prevY = this.position.y;
     const wasGrounded = this.isGrounded;
 
     // --- 1. Horizontal Motion & Oriented OBB Wall Resolution (2 smooth passes) ---
@@ -745,6 +759,7 @@ export class PlayerController {
         const stepDelta = box.maxY - this.position.y;
         if (box.walkable && wasGrounded && stepDelta > 0 && stepDelta <= this.stepUpHeight) {
           this.position.y = box.maxY;
+          if (box.maxY > prevY) prevY = box.maxY;
           continue;
         }
 

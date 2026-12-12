@@ -170,6 +170,9 @@ function bootstrapGame() {
         potionSystem,
         hud,
         mathCurriculum,
+        shopSystem,
+        puzzleRooms,
+        enemyManager,
       });
       return { ok: true };
     },

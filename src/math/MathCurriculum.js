@@ -1120,7 +1120,7 @@ export class MathCurriculum {
       // Exact integer accepted when reduced denominator is 1
       if (/^[+-]?\d+$/.test(clean)) {
         const parsed = Number.parseInt(clean, 10);
-        if (den === 1 && Number.isFinite(parsed) && parsed === num) {
+        if (den === 1 && Number.isSafeInteger(parsed) && parsed === num) {
           return { ok: true };
         }
         return { ok: false, reason: 'wrong' };
@@ -1134,7 +1134,7 @@ export class MathCurriculum {
 
       const p = Number.parseInt(match[1], 10);
       const q = Number.parseInt(match[2], 10);
-      if (!Number.isFinite(p) || !Number.isFinite(q) || q === 0) {
+      if (!Number.isSafeInteger(p) || !Number.isSafeInteger(q) || q === 0) {
         return { ok: false, reason: 'format' };
       }
 
@@ -1161,7 +1161,7 @@ export class MathCurriculum {
     }
 
     const parsed = Number.parseInt(clean, 10);
-    if (Number.isFinite(parsed) && parsed === problem.answer) {
+    if (Number.isSafeInteger(parsed) && parsed === problem.answer) {
       return { ok: true };
     }
     return { ok: false, reason: 'wrong' };

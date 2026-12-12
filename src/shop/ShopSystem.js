@@ -406,6 +406,7 @@ export class ShopSystem {
 
   openShop(sourcePortal = null) {
     if (this.isOpen) return;
+    if (this.inputState && this.inputState.isPaused()) return;
     this.isOpen = true;
     this._exitLockPortal = sourcePortal;
     if (this.inputState) {
@@ -425,19 +426,30 @@ export class ShopSystem {
     }
   }
 
+  suppressReopen(duration = 1.8) {
+    this._reopenCooldown = Math.max(this._reopenCooldown, duration);
+    this._exitLockPortal = null;
+  }
+
   _mountShopModal() {
     if (this._overlayEl) return;
 
     const overlay = document.createElement('div');
     overlay.className = 'game-modal-backdrop';
     overlay.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
       if (e.target === overlay) {
         this.closeShop({ relockPointer: true });
       }
     });
+    overlay.addEventListener('mouseup', (e) => e.stopPropagation());
+    overlay.addEventListener('pointerdown', (e) => e.stopPropagation());
+    overlay.addEventListener('click', (e) => e.stopPropagation());
 
     const card = document.createElement('div');
     card.className = 'shop-modal-card';
+    card.addEventListener('mousedown', (e) => e.stopPropagation());
+    card.addEventListener('click', (e) => e.stopPropagation());
 
     // Header
     const header = document.createElement('div');
@@ -807,6 +819,7 @@ export class ShopSystem {
   dispose() {
     window.removeEventListener('keydown', this._onKeyDown);
     if (this._unsubscribeChunks) this._unsubscribeChunks();
+    this.closeShop({ relockPointer: false });
     this._unmountShopModal();
 
     for (let i = 0; i < this.portals.length; i++) {

@@ -563,14 +563,17 @@ export class CombatSystem {
     this.bowModel.setDrawAmount(1.0);
 
     this.camera.getWorldDirection(_camForward);
-    _camRight.crossVectors(_camForward, this.camera.up).normalize();
+    _camRight.crossVectors(_camForward, this.camera.up);
+    if (_camRight.lengthSq() < 1e-6) {
+      _camRight.set(Math.cos(this.player.yaw), 0, -Math.sin(this.player.yaw));
+    } else {
+      _camRight.normalize();
+    }
     _aimPoint.copy(this.camera.position).addScaledVector(_camForward, 52);
 
-    _spawnPos
-      .copy(this.player.position)
-      .add(new THREE.Vector3(0, 1.34, 0))
-      .addScaledVector(_camRight, -0.16)
-      .addScaledVector(_camForward, 0.58);
+    _spawnPos.copy(this.player.position);
+    _spawnPos.y += 1.34;
+    _spawnPos.addScaledVector(_camRight, -0.16).addScaledVector(_camForward, 0.58);
 
     _velDir.subVectors(_aimPoint, _spawnPos);
     const lenSq = _velDir.lengthSq();
@@ -604,15 +607,18 @@ export class CombatSystem {
     this.wandCastPoseTimer = 0.24;
 
     this.camera.getWorldDirection(_camForward);
-    _camRight.crossVectors(_camForward, this.camera.up).normalize();
+    _camRight.crossVectors(_camForward, this.camera.up);
+    if (_camRight.lengthSq() < 1e-6) {
+      _camRight.set(Math.cos(this.player.yaw), 0, -Math.sin(this.player.yaw));
+    } else {
+      _camRight.normalize();
+    }
     _aimPoint.copy(this.camera.position).addScaledVector(_camForward, 65);
 
     // Spawn luminous arcane bolt from right-hand wand crystal tip toward camera reticle
-    _spawnPos
-      .copy(this.player.position)
-      .add(new THREE.Vector3(0, 1.32, 0))
-      .addScaledVector(_camRight, 0.28)
-      .addScaledVector(_camForward, 0.78);
+    _spawnPos.copy(this.player.position);
+    _spawnPos.y += 1.32;
+    _spawnPos.addScaledVector(_camRight, 0.28).addScaledVector(_camForward, 0.78);
 
     _velDir.subVectors(_aimPoint, _spawnPos);
     const lenSq = _velDir.lengthSq();
@@ -998,7 +1004,7 @@ export class CombatSystem {
         continue;
       }
 
-      if (this._pointHitsWorldStone(arrow.position)) {
+      if (this._segmentHitsWorldStone(_prevPos, arrow.position)) {
         this._removeArrowAt(i);
       }
     }
@@ -1060,7 +1066,7 @@ export class CombatSystem {
         continue;
       }
 
-      if (this._pointHitsWorldStone(bolt.position)) {
+      if (this._segmentHitsWorldStone(_prevPos, bolt.position)) {
         this._spawnImpactBurst(bolt.position, 0.78, new THREE.Color(1.8, 0.9, 3.1), 8);
         this._removeBoltAt(i);
       }
@@ -1108,6 +1114,19 @@ export class CombatSystem {
     return null;
   }
 
+  _segmentHitsWorldStone(prevPos, currPos) {
+    const dist = prevPos.distanceTo(currPos);
+    const steps = dist > 1.2 ? 3 : dist > 0.45 ? 2 : 1;
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      _closestPt.lerpVectors(prevPos, currPos, t);
+      if (this._pointHitsWorldStone(_closestPt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   _pointHitsWorldStone(pos) {
     if (typeof this.world.pointHitsSolid === 'function') {
       return this.world.pointHitsSolid(pos, 0);
@@ -1128,6 +1147,21 @@ export class CombatSystem {
       }
     }
     return false;
+  }
+
+  clearProjectiles() {
+    for (let i = this.arrows.length - 1; i >= 0; i--) {
+      this._removeArrowAt(i);
+    }
+    for (let i = this.arcaneBolts.length - 1; i >= 0; i--) {
+      this._removeBoltAt(i);
+    }
+    for (let i = this._activeTrails.length - 1; i >= 0; i--) {
+      const tr = this._activeTrails[i];
+      this.scene.remove(tr.mesh);
+      tr.mat.dispose();
+    }
+    this._activeTrails.length = 0;
   }
 
   _updateVfx(dt) {

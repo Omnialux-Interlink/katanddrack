@@ -224,12 +224,20 @@ export class EnemyManager {
     }
   }
 
+  resetCombatCooldowns(minCooldown = 1.2) {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      e.attackCooldown = Math.max(e.attackCooldown || 0, minCooldown);
+      e.knockbackVel.set(0, 0, 0);
+    }
+  }
+
   /**
    * Inflicts weapon damage, triggers hit flash, immediate physical knockback & AI stagger,
    * and cleans up enemy on death.
    */
   damageEnemy(enemy, amount, sourcePos, knockbackSpeed = 6.5, staggerDuration = 0.28) {
-    if (!enemy || enemy.dead) return;
+    if (!enemy || enemy.dead || !Number.isFinite(amount) || amount <= 0) return;
 
     enemy.health -= amount;
     enemy.hitFlashTimer = 0.16;

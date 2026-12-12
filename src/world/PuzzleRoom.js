@@ -1,225 +1,151 @@
 import * as THREE from 'three';
 import { createOrientedCollider, localToWorldXZ } from './WorldGenerator.js';
 import { MathCurriculum } from '../math/MathCurriculum.js';
+import { createMathMuralTexture } from '../math/MathMurals.js';
 
 const _ndc = new THREE.Vector2();
 const _raycaster = new THREE.Raycaster();
 
 /**
- * Generates a clean provisional Canvas 2D mural for Phase 2 displaying the room's topic level,
- * title, active/review badge, and progress summary so curriculum progression & 70/30 interleaving
- * can be verified cleanly inside every 300m chamber (full 10 visual murals will arrive in Phase 3).
+ * Wraps one or more source lines so no line exceeds maxWidth pixels at the current ctx.font.
  */
-function createProvisionalTopicMuralTexture(roomSpec, anisotropy = 4) {
-  const size = 1024;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
+function wrapCanvasLines(ctx, sourceLines, maxWidth) {
+  const result = [];
+  for (let i = 0; i < sourceLines.length; i++) {
+    const raw = String(sourceLines[i] || '').trim();
+    if (!raw) continue;
 
-  // Deep obsidian gothic stone backdrop
-  const bgGrad = ctx.createRadialGradient(size * 0.5, size * 0.42, 60, size * 0.5, size * 0.5, size * 0.68);
-  bgGrad.addColorStop(0, '#1c2238');
-  bgGrad.addColorStop(0.55, '#111626');
-  bgGrad.addColorStop(1, '#090c16');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, size, size);
-
-  const isReview = Boolean(roomSpec.isReview);
-  const accentColor = roomSpec.isMasterReview
-    ? '#facc15'
-    : isReview
-      ? '#67e8f9'
-      : '#d4af37';
-
-  // Double ornate gothic frame
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(28, 28, size - 56, size - 56);
-
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.32)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(48, 48, size - 96, size - 96);
-
-  // Corner gothic diamond accents
-  for (const [cx, cy] of [
-    [48, 48],
-    [size - 48, 48],
-    [48, size - 48],
-    [size - 48, size - 48],
-  ]) {
-    ctx.fillStyle = accentColor;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 14);
-    ctx.lineTo(cx + 14, cy);
-    ctx.lineTo(cx, cy + 14);
-    ctx.lineTo(cx - 14, cy);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Top mode badge (active vs interleaved review vs master review)
-  const badgeLabel = roomSpec.isMasterReview
-    ? 'REPASO MAESTRO · ESO'
-    : isReview
-      ? `REPASO INTERCALADO · NIVEL ${roomSpec.topicLevel}`
-      : `NIVEL ACTIVO · NIVEL ${roomSpec.topicLevel}`;
-
-  ctx.fillStyle = isReview ? 'rgba(14, 42, 58, 0.9)' : 'rgba(42, 32, 16, 0.9)';
-  ctx.fillRect(156, 128, size - 312, 74);
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(156, 128, size - 312, 74);
-
-  ctx.fillStyle = accentColor;
-  ctx.font = '700 30px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(badgeLabel, size * 0.5, 166);
-
-  // Large central level numeral
-  ctx.fillStyle = 'rgba(245, 222, 164, 0.14)';
-  ctx.font = '700 220px Georgia, "Times New Roman", serif';
-  ctx.fillText(String(roomSpec.topicLevel), size * 0.5, 365);
-
-  // Topic title wrapped cleanly across 1–2 lines
-  ctx.fillStyle = '#f5ecd7';
-  ctx.font = '700 58px Georgia, "Times New Roman", serif';
-  const words = String(roomSpec.title || `Nivel ${roomSpec.topicLevel}`).split(' ');
-  const titleLines = [];
-  let current = '';
-  for (let i = 0; i < words.length; i++) {
-    const test = current ? `${current} ${words[i]}` : words[i];
-    if (test.length > 22 && current) {
-      titleLines.push(current);
-      current = words[i];
-    } else {
-      current = test;
+    if (ctx.measureText(raw).width <= maxWidth) {
+      result.push(raw);
+      continue;
     }
+
+    const words = raw.split(/\s+/);
+    let current = '';
+    for (let w = 0; w < words.length; w++) {
+      const candidate = current ? `${current} ${words[w]}` : words[w];
+      if (ctx.measureText(candidate).width <= maxWidth || !current) {
+        current = candidate;
+      } else {
+        result.push(current);
+        current = words[w];
+      }
+    }
+    if (current) result.push(current);
   }
-  if (current) titleLines.push(current);
-
-  const titleStartY = titleLines.length > 1 ? 500 : 532;
-  for (let i = 0; i < titleLines.length; i++) {
-    ctx.fillText(titleLines[i], size * 0.5, titleStartY + i * 74);
-  }
-
-  // Ornamental divider rule
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.55)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(210, 660);
-  ctx.lineTo(size - 210, 660);
-  ctx.stroke();
-
-  // Topic subtitle
-  ctx.fillStyle = '#b9c4dc';
-  ctx.font = '500 30px Georgia, "Times New Roman", serif';
-  ctx.fillText(roomSpec.subtitle || '', size * 0.5, 725);
-
-  // Footer verification metadata: portal count + active curriculum progress
-  const portalWord = roomSpec.portalCount === 1 ? '1 PORTAL' : `${roomSpec.portalCount} PORTALES`;
-  const footerText = `CURRICULO ESO · NIVEL ${roomSpec.activeLevel} (${roomSpec.progressLabel}) · ${portalWord}`;
-  ctx.fillStyle = '#9aa8c7';
-  ctx.font = '600 24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillText(footerText, size * 0.5, 868);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(anisotropy, 8);
-  tex.needsUpdate = true;
-  return tex;
+  return result.length > 0 ? result : [''];
 }
 
 /**
- * Generates a crisp high-res parchment plaque texture for any ESO math problem (1 or 2 lines + hint).
+ * Generates a crisp high-res parchment plaque texture for any ESO math problem.
+ * Automatically wraps multi-line prompts (2x2 systems, proportionality word problems,
+ * quadratic equations, etc.) with large legible typography inside ornate gothic borders.
  */
-function createProblemPlaqueTexture(problem, solved = false) {
-  const w = 768;
-  const h = 384;
+function createProblemPlaqueTexture(problem, solved = false, anisotropy = 4) {
+  const w = 1024;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
-  // Aged gothic parchment background
-  ctx.fillStyle = solved ? '#1d362d' : '#e8dcc0';
+  // Aged gothic parchment background (emerald-slate when solved)
+  ctx.fillStyle = solved ? '#162d26' : '#e9dec4';
   ctx.fillRect(0, 0, w, h);
 
   // Subtle radial vignette
-  const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 50, w * 0.5, h * 0.5, w * 0.62);
+  const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 70, w * 0.5, h * 0.5, w * 0.62);
   grad.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-  grad.addColorStop(1, solved ? 'rgba(8, 22, 16, 0.45)' : 'rgba(92, 68, 38, 0.34)');
+  grad.addColorStop(1, solved ? 'rgba(6, 18, 14, 0.48)' : 'rgba(92, 68, 38, 0.34)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
   // Double ornate gothic border
   ctx.strokeStyle = solved ? '#6ee7b7' : '#3b2d22';
-  ctx.lineWidth = 12;
-  ctx.strokeRect(14, 14, w - 28, h - 28);
+  ctx.lineWidth = 14;
+  ctx.strokeRect(16, 16, w - 32, h - 32);
 
   ctx.strokeStyle = solved ? '#d4af37' : '#8b6f47';
-  ctx.lineWidth = 3.5;
-  ctx.strokeRect(30, 30, w - 60, h - 60);
+  ctx.lineWidth = 4;
+  ctx.strokeRect(36, 36, w - 72, h - 72);
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const lines = Array.isArray(problem.lines) && problem.lines.length > 0
-    ? problem.lines
-    : [problem.prompt];
+  const maxTextW = w - 128;
+  const baseLines =
+    Array.isArray(problem.lines) && problem.lines.length > 0
+      ? problem.lines
+      : String(problem.prompt || '').split('\n');
 
   if (solved) {
-    // Show concise solved confirmation with exact answer
     ctx.fillStyle = '#a7f3d0';
-    if (lines.length === 1 && lines[0].length <= 14) {
-      ctx.font = 'bold 78px Georgia, "Times New Roman", serif';
-      ctx.fillText(`${lines[0]} = ${problem.displayAnswer}`, w * 0.5, h * 0.52);
+    if (baseLines.length === 1 && baseLines[0].length <= 15) {
+      ctx.font = 'bold 98px Georgia, "Times New Roman", serif';
+      ctx.fillText(`${baseLines[0]} = ${problem.displayAnswer}`, w * 0.5, h * 0.52);
     } else {
-      ctx.font = '600 42px Georgia, "Times New Roman", serif';
-      ctx.fillText(lines[0], w * 0.5, h * 0.34);
+      ctx.font = '600 48px Georgia, "Times New Roman", serif';
+      const wrapped = wrapCanvasLines(ctx, baseLines, maxTextW).slice(0, 2);
+      const topY = wrapped.length > 1 ? h * 0.25 : h * 0.32;
+      for (let i = 0; i < wrapped.length; i++) {
+        ctx.fillText(wrapped[i], w * 0.5, topY + i * 56);
+      }
       ctx.fillStyle = '#fde68a';
-      ctx.font = 'bold 72px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.fillText(`= ${problem.displayAnswer}`, w * 0.5, h * 0.68);
+      ctx.font = 'bold 92px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillText(`= ${problem.displayAnswer}`, w * 0.5, h * 0.72);
     }
   } else {
     ctx.fillStyle = '#18141c';
     const hasHint = Boolean(problem.hint);
+    const contentAreaH = hasHint ? 276 : 368;
+    const contentCenterY = hasHint ? 204 : h * 0.52;
 
-    if (lines.length === 1) {
-      const text = lines[0];
-      let fontSize = 96;
-      if (text.length > 26) fontSize = 44;
-      else if (text.length > 20) fontSize = 52;
-      else if (text.length > 15) fontSize = 62;
-      else if (text.length > 10) fontSize = 76;
+    // Choose the largest font size whose wrapped lines fit comfortably in contentAreaH
+    let chosenFont = 52;
+    let wrapped = baseLines;
+    const candidateSizes = baseLines.length === 1 ? [116, 94, 78, 66, 56, 48, 42] : [72, 62, 54, 48, 42, 38];
 
-      ctx.font = `bold ${fontSize}px Georgia, "Times New Roman", serif`;
-      ctx.fillText(text, w * 0.5, hasHint ? h * 0.44 : h * 0.52);
-    } else {
-      const maxLen = Math.max(...lines.map((l) => l.length));
-      let fontSize = 54;
-      if (maxLen > 28) fontSize = 36;
-      else if (maxLen > 22) fontSize = 42;
-      else if (maxLen > 16) fontSize = 48;
-
-      ctx.font = `bold ${fontSize}px Georgia, "Times New Roman", serif`;
-      const baseY = hasHint ? h * 0.31 : h * 0.38;
-      const stepY = fontSize * 1.28;
-      for (let i = 0; i < lines.length; i++) {
-        ctx.fillText(lines[i], w * 0.5, baseY + i * stepY);
+    for (let s = 0; s < candidateSizes.length; s++) {
+      const size = candidateSizes[s];
+      ctx.font = `bold ${size}px Georgia, "Times New Roman", serif`;
+      const lines = wrapCanvasLines(ctx, baseLines, maxTextW);
+      const lineStep = size * 1.24;
+      const totalH = lines.length * lineStep;
+      const fitsWidth = lines.every((l) => ctx.measureText(l).width <= maxTextW + 4);
+      if (fitsWidth && totalH <= contentAreaH && lines.length <= 3) {
+        chosenFont = size;
+        wrapped = lines;
+        break;
       }
+      chosenFont = size;
+      wrapped = lines;
+    }
+
+    ctx.font = `bold ${chosenFont}px Georgia, "Times New Roman", serif`;
+    const lineStep = chosenFont * 1.24;
+    const startY = contentCenterY - ((wrapped.length - 1) * lineStep) * 0.5;
+    for (let i = 0; i < wrapped.length; i++) {
+      ctx.fillText(wrapped[i], w * 0.5, startY + i * lineStep);
     }
 
     if (hasHint) {
-      ctx.fillStyle = '#5c4328';
-      ctx.font = '700 30px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.fillText(problem.hint, w * 0.5, h * 0.8);
+      // Subtle engraved divider above instruction
+      ctx.strokeStyle = 'rgba(104, 78, 46, 0.42)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(150, 368);
+      ctx.lineTo(w - 150, 368);
+      ctx.stroke();
+
+      ctx.fillStyle = '#533a20';
+      ctx.font = '700 38px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillText(problem.hint, w * 0.5, 422);
     }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.max(1, Math.min(anisotropy, 8));
   tex.needsUpdate = true;
   return tex;
 }
@@ -260,31 +186,36 @@ function createPortalCoreTexture() {
   return tex;
 }
 
+/**
+ * Symmetric spatial portal arrangement based on the dynamic count returned by MathCurriculum:
+ * - 1 portal: centered majestically before the exit gate
+ * - 2 portals: balanced left & right pair
+ * - 3 portals: uniform curved arc facing the player
+ */
 function getPortalLayout(portalCount) {
   if (portalCount === 1) {
-    return [{ lx: 0.0, lz: -4.2 }];
+    return [{ lx: 0.0, lz: -4.25 }];
   }
   if (portalCount === 2) {
     return [
-      { lx: -2.25, lz: -3.8 },
-      { lx: 2.25, lz: -3.8 },
+      { lx: -2.4, lz: -3.85 },
+      { lx: 2.4, lz: -3.85 },
     ];
   }
   return [
-    { lx: -2.85, lz: -3.2 },
-    { lx: 0.0, lz: -4.6 },
-    { lx: 2.85, lz: -3.2 },
+    { lx: -2.95, lz: -3.15 },
+    { lx: 0.0, lz: -4.65 },
+    { lx: 2.95, lz: -3.15 },
   ];
 }
 
 /**
  * 300-meter Gothic ESO Math Puzzle Room System.
- * - Hooks into WorldGenerator.registerSpecialRoomBuilder every 300m
  * - Pulls roomSpec (topicLevel, 70/30 review interleaving, 1/2/3 portals) from MathCurriculum
- * - Builds an enclosed oriented gothic chamber with locked exit gate, dynamic portals,
- *   and a provisional Canvas 2D topic mural on the interior wall
- * - Raycaster click opens a clean text input modal supporting digits, '-', and '/'
- * - Solving all portals records curriculum progress and physically unlocks the exit gate
+ * - Renders high-resolution (1280x1024) educational math mural on the interior side wall
+ *   via createMathMuralTexture(roomSpec.topicLevel) with a dedicated soft gallery reading light
+ * - Positions 1, 2, or 3 portals symmetrically with multi-line adaptive parchment plaques
+ * - Disposes all per-room CanvasTextures, Materials, Geometries, and Lights when chunks unload
  */
 export class PuzzleRoomSystem {
   constructor({
@@ -314,18 +245,18 @@ export class PuzzleRoomSystem {
     this._inputEl = null;
     this._hintEl = null;
 
-    // Shared portal & chamber geometries
+    // Shared portal & chamber geometries (5:4 mural aspect matches 1280x1024 CanvasTexture cleanly)
     this._portalCoreTex = createPortalCoreTexture();
     this._portalRingGeo = new THREE.TorusGeometry(0.74, 0.085, 12, 28);
     this._portalInnerRingGeo = new THREE.TorusGeometry(0.64, 0.032, 8, 28);
     this._portalCoreGeo = new THREE.CircleGeometry(0.66, 28);
-    this._portalHitGeo = new THREE.SphereGeometry(1.24, 12, 10);
+    this._portalHitGeo = new THREE.SphereGeometry(1.26, 12, 10);
     this._portalHitMat = new THREE.MeshBasicMaterial({ visible: false });
     this._plinthGeo = new THREE.CylinderGeometry(0.84, 1.0, 0.24, 20);
-    this._muralPlaneGeo = new THREE.PlaneGeometry(5.0, 5.0);
+    this._muralPlaneGeo = new THREE.PlaneGeometry(6.25, 5.0);
     this._sparkGeo = new THREE.SphereGeometry(0.09, 10, 8);
 
-    // Register 300m special room builder & disposal tracker
+    // Register 300m special room builder & GPU disposal tracker
     this.world.registerSpecialRoomBuilder((anchor) => this._buildPuzzleRoom(anchor));
     this._unsubscribeChunks = this.world.registerChunkLifecycle({
       onDispose: (chunk) => this._onChunkDisposed(chunk),
@@ -343,7 +274,7 @@ export class PuzzleRoomSystem {
     const wallH = 7.2;
     const wallThick = 0.65;
 
-    const roomResources = []; // per-room materials/textures disposed on chunk cull
+    const roomResources = []; // per-room CanvasTextures, Materials & disposable objects
     const roomSpec = this.mathCurriculum.generateRoomSpec();
 
     const addLocalBox = ({
@@ -400,8 +331,9 @@ export class PuzzleRoomSystem {
         walkable: false,
       });
 
-      // Decorative stone buttress ribs along interior chamber walls
-      for (const rz of [-7.5, -2.5, 2.5, 7.5]) {
+      // Decorative stone buttress ribs along interior chamber walls (clear of left mural span)
+      const ribPositions = side === -1 ? [-7.5, -3.2, 6.2] : [-7.5, -2.5, 2.5, 7.5];
+      for (const rz of ribPositions) {
         addLocalBox({
           lx: side * (halfW - wallThick - 0.14),
           ly: wallH * 0.5,
@@ -451,33 +383,74 @@ export class PuzzleRoomSystem {
       collider: false,
     });
 
-    // 2. Provisional Clean Topic Mural mounted on the interior left wall (facing +X into the chamber)
-    const muralTex = createProvisionalTopicMuralTexture(roomSpec, this.maxAnisotropy);
+    // 2. High-Resolution 1280x1024 ESO Mathematical Mural on the interior left wall (+X facing)
+    const muralTex = createMathMuralTexture(roomSpec.topicLevel, {
+      anisotropy: this.maxAnisotropy,
+      isReview: roomSpec.isReview,
+      isMasterReview: roomSpec.isMasterReview,
+    });
     const muralMat = new THREE.MeshStandardMaterial({
       map: muralTex,
-      roughness: 0.74,
+      roughness: 0.82,
       metalness: 0.04,
-      emissive: new THREE.Color(0x2d2a20),
+      emissive: new THREE.Color(0x1f1d17),
       emissiveMap: muralTex,
-      emissiveIntensity: 0.42,
+      emissiveIntensity: 0.28, // Gentle self-readability without clipping Bloom threshold
     });
     roomResources.push(muralTex, muralMat);
 
+    const muralZ = 1.45;
+    const muralY = 3.35;
     const muralFrame = new THREE.Group();
-    muralFrame.position.set(-halfW + wallThick + 0.08, 3.35, 1.35);
+    muralFrame.position.set(-halfW + wallThick + 0.1, muralY, muralZ);
     muralFrame.rotation.y = Math.PI * 0.5;
     group.add(muralFrame);
 
-    const backingGeo = new THREE.BoxGeometry(5.32, 5.32, 0.14);
+    // Ornate dark timber backing + antique brass border frame
+    const backingGeo = new THREE.BoxGeometry(6.6, 5.36, 0.16);
     geometries.push(backingGeo);
     const backingMesh = new THREE.Mesh(backingGeo, materials.darkWood);
-    backingMesh.position.z = -0.08;
+    backingMesh.position.z = -0.09;
     backingMesh.receiveShadow = true;
     muralFrame.add(backingMesh);
 
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xb6934f,
+      roughness: 0.42,
+      metalness: 0.68,
+    });
+    roomResources.push(trimMat);
+    const trimTopBotGeo = new THREE.BoxGeometry(6.52, 0.12, 0.14);
+    const trimSideGeo = new THREE.BoxGeometry(0.12, 5.28, 0.14);
+    geometries.push(trimTopBotGeo, trimSideGeo);
+
+    for (const ty of [2.58, -2.58]) {
+      const rail = new THREE.Mesh(trimTopBotGeo, trimMat);
+      rail.position.set(0, ty, -0.02);
+      muralFrame.add(rail);
+    }
+    for (const tx of [-3.2, 3.2]) {
+      const stile = new THREE.Mesh(trimSideGeo, trimMat);
+      stile.position.set(tx, 0, -0.02);
+      muralFrame.add(stile);
+    }
+
     const muralMesh = new THREE.Mesh(this._muralPlaneGeo, muralMat);
-    muralMesh.position.z = 0.01;
+    muralMesh.position.z = 0.015;
     muralFrame.add(muralMesh);
+
+    // Subtle wrought-iron gallery lamp hood mounted over the mural
+    const sconceGeo = new THREE.BoxGeometry(2.2, 0.14, 0.52);
+    geometries.push(sconceGeo);
+    const sconceMesh = new THREE.Mesh(sconceGeo, materials.wroughtIron);
+    sconceMesh.position.set(0, 2.86, 0.34);
+    muralFrame.add(sconceMesh);
+
+    // Dedicated soft warm reading PointLight strictly in front of the mural (calibrated below Bloom burn)
+    const muralLight = new THREE.PointLight(0xffe7c2, 4.4, 11.5, 1.45);
+    muralLight.position.set(-halfW + wallThick + 2.4, muralY + 0.65, muralZ);
+    muralLight.castShadow = false;
+    group.add(muralLight);
 
     // 3. Physically Locked Gothic Exit Gate at the far -Z end
     const gateZ = -halfL + 1.5;
@@ -534,12 +507,12 @@ export class PuzzleRoomSystem {
     });
     colliders.push(gateCollider);
 
-    // 4. Dynamic Interactive Math Portals (1, 2, or 3 according to topicLevel)
+    // 4. Symmetric Dynamic Interactive Math Portals (1, 2, or 3 according to topicLevel)
     const portalCoords = getPortalLayout(roomSpec.portalCount);
-    const plaqueW = roomSpec.portalCount === 1 ? 2.4 : roomSpec.portalCount === 2 ? 2.05 : 1.6;
+    const plaqueW = roomSpec.portalCount === 1 ? 2.55 : roomSpec.portalCount === 2 ? 2.15 : 1.66;
     const plaqueH = plaqueW * 0.5;
     const plaqueGeo = new THREE.PlaneGeometry(plaqueW, plaqueH);
-    const plaqueBackGeo = new THREE.BoxGeometry(plaqueW + 0.12, plaqueH + 0.12, 0.08);
+    const plaqueBackGeo = new THREE.BoxGeometry(plaqueW + 0.14, plaqueH + 0.14, 0.08);
     geometries.push(plaqueGeo, plaqueBackGeo);
 
     const room = {
@@ -550,12 +523,12 @@ export class PuzzleRoomSystem {
       roomSpec,
       topicLevel: roomSpec.topicLevel,
       isReview: roomSpec.isReview,
+      muralLight,
       gateGroup,
       gateSeal,
       sealMat,
       gateCollider,
       gateWorldPos: localToWorldXZ(origin, yaw, 0, 2.6, gateZ),
-      muralLightPos: localToWorldXZ(origin, yaw, -halfW + 2.2, 3.4, 1.35),
       unlocked: false,
       gateOpenProgress: 0,
       unlockFlashTimer: 0,
@@ -617,18 +590,18 @@ export class PuzzleRoomSystem {
       coreMesh.position.y = 1.12;
       portalGroup.add(coreMesh);
 
-      const plaqueTex = createProblemPlaqueTexture(prob, false);
+      const plaqueTex = createProblemPlaqueTexture(prob, false, this.maxAnisotropy);
       const plaqueMat = new THREE.MeshStandardMaterial({
         map: plaqueTex,
         emissive: new THREE.Color(0x3a3226),
         emissiveMap: plaqueTex,
-        emissiveIntensity: 0.42,
-        roughness: 0.78,
+        emissiveIntensity: 0.36,
+        roughness: 0.8,
         metalness: 0.04,
       });
       roomResources.push(plaqueTex, plaqueMat);
 
-      const plaqueY = 2.48 + (plaqueH - 0.76) * 0.45;
+      const plaqueY = 2.5 + (plaqueH - 0.8) * 0.45;
       const plaqueBack = new THREE.Mesh(plaqueBackGeo, materials.darkWood);
       plaqueBack.position.set(0, plaqueY, -0.05);
       plaqueBack.castShadow = true;
@@ -665,6 +638,26 @@ export class PuzzleRoomSystem {
     this.rooms.push(room);
   }
 
+  _disposeRoomResources(room) {
+    if (room.muralLight) {
+      if (room.muralLight.parent) {
+        room.muralLight.parent.remove(room.muralLight);
+      }
+      if (typeof room.muralLight.dispose === 'function') {
+        room.muralLight.dispose();
+      }
+      room.muralLight = null;
+    }
+
+    for (let r = 0; r < room.resources.length; r++) {
+      const res = room.resources[r];
+      if (res && typeof res.dispose === 'function') {
+        res.dispose();
+      }
+    }
+    room.resources.length = 0;
+  }
+
   _onChunkDisposed(chunk) {
     for (let i = this.rooms.length - 1; i >= 0; i--) {
       const room = this.rooms[i];
@@ -679,11 +672,7 @@ export class PuzzleRoomSystem {
         if (idx !== -1) this._hitMeshes.splice(idx, 1);
       }
 
-      for (let r = 0; r < room.resources.length; r++) {
-        if (room.resources[r] && typeof room.resources[r].dispose === 'function') {
-          room.resources[r].dispose();
-        }
-      }
+      this._disposeRoomResources(room);
       this.rooms.splice(i, 1);
     }
   }
@@ -736,6 +725,7 @@ export class PuzzleRoomSystem {
   }
 
   _openInputModal(portal) {
+    if (this.inputState && this.inputState.isPaused()) return;
     this._activePortal = portal;
     if (this.inputState) {
       this.inputState.pause('puzzle');
@@ -750,13 +740,19 @@ export class PuzzleRoomSystem {
     const backdrop = document.createElement('div');
     backdrop.className = 'game-modal-backdrop';
     backdrop.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
       if (e.target === backdrop) {
         this._closeInputModal({ relockPointer: true });
       }
     });
+    backdrop.addEventListener('mouseup', (e) => e.stopPropagation());
+    backdrop.addEventListener('pointerdown', (e) => e.stopPropagation());
+    backdrop.addEventListener('click', (e) => e.stopPropagation());
 
     const box = document.createElement('form');
     box.className = 'puzzle-modal-box';
+    box.addEventListener('mousedown', (e) => e.stopPropagation());
+    box.addEventListener('click', (e) => e.stopPropagation());
     box.addEventListener('submit', (e) => {
       e.preventDefault();
       this._submitAnswer();
@@ -788,12 +784,15 @@ export class PuzzleRoomSystem {
     input.placeholder = prob.placeholder || (prob.answerType === 'fraction' ? 'Ej: 3/4' : 'Ej: -4');
     input.setAttribute('aria-label', prob.prompt);
     input.addEventListener('input', () => {
-      // Allow only digits, minus sign, slash, and spaces (spaces stripped on submit)
       const sanitized = input.value.replace(/[^0-9\-/\s]/g, '');
       if (sanitized !== input.value) {
         input.value = sanitized;
       }
       input.classList.remove('is-error');
+      if (hintEl.classList.contains('is-warn')) {
+        hintEl.classList.remove('is-warn');
+        hintEl.textContent = prob.hint || '';
+      }
     });
 
     const confirmBtn = document.createElement('button');
@@ -829,7 +828,6 @@ export class PuzzleRoomSystem {
       this._markPortalSolved(solvedPortal);
       this._closeInputModal({ relockPointer: true });
     } else {
-      // Visual error feedback strictly inside the modal itself (red border + subtle shake)
       const el = this._inputEl;
       el.classList.remove('is-error');
       void el.offsetWidth;
@@ -860,14 +858,25 @@ export class PuzzleRoomSystem {
     portal.coreMat.color.setRGB(0.95, 2.65, 1.45);
     portal.glowRingMat.color.setRGB(2.4, 2.05, 0.72);
 
-    // Refresh parchment plaque to solved emerald/gold state with exact answer
-    const solvedTex = createProblemPlaqueTexture(portal.problem, true);
+    // Refresh parchment plaque to solved emerald/gold state and immediately free the old texture
+    const oldTex = portal.plaqueTex;
+    const solvedTex = createProblemPlaqueTexture(portal.problem, true, this.maxAnisotropy);
+    portal.plaqueTex = solvedTex;
     portal.plaqueMat.map = solvedTex;
     portal.plaqueMat.emissiveMap = solvedTex;
     portal.plaqueMat.emissive.setHex(0x285a3e);
-    portal.plaqueMat.emissiveIntensity = 0.62;
+    portal.plaqueMat.emissiveIntensity = 0.56;
     portal.plaqueMat.needsUpdate = true;
-    room.resources.push(solvedTex);
+
+    const oldIdx = room.resources.indexOf(oldTex);
+    if (oldIdx !== -1) {
+      room.resources[oldIdx] = solvedTex;
+    } else {
+      room.resources.push(solvedTex);
+    }
+    if (oldTex && typeof oldTex.dispose === 'function') {
+      oldTex.dispose();
+    }
 
     // Spawn celebratory Bloom spark burst at solved portal
     this._spawnMagicBurst(portal.worldPos, 0x34d399, 14, 0.6);
@@ -888,7 +897,6 @@ export class PuzzleRoomSystem {
     room.sealMat.emissive.setHex(0x34d399);
     room.sealMat.emissiveIntensity = 3.2;
 
-    // Magical Bloom particle burst & radiant flash at exit gate
     this._spawnMagicBurst(room.gateWorldPos, 0xfacc15, 28, 0.95);
     this._spawnMagicBurst(room.gateWorldPos, 0x34d399, 22, 0.85);
   }
@@ -924,6 +932,12 @@ export class PuzzleRoomSystem {
     this._bursts.push({ mat, particles, age: 0, lifetime });
   }
 
+  closeActiveModal() {
+    if (this._activePortal || this._modalEl) {
+      this._closeInputModal({ relockPointer: false });
+    }
+  }
+
   _closeInputModal({ relockPointer = false } = {}) {
     if (this._modalEl && this._modalEl.parentNode) {
       this._modalEl.parentNode.removeChild(this._modalEl);
@@ -939,23 +953,13 @@ export class PuzzleRoomSystem {
   }
 
   /**
-   * Feeds room portal lights, mural warm reading light, and gate unlock flash
-   * directly into GameEngine's pooled dynamic lighting system.
+   * Feeds room portal lights and gate unlock flash into GameEngine's pooled lighting system
+   * (mural lighting is handled by each room's dedicated soft gallery PointLight).
    */
   getActiveLights(elapsedTime) {
     const lights = [];
     for (let i = 0; i < this.rooms.length; i++) {
       const room = this.rooms[i];
-
-      lights.push({
-        x: room.muralLightPos.x,
-        y: room.muralLightPos.y,
-        z: room.muralLightPos.z,
-        color: 0xffd699,
-        intensity: 9.5,
-        distance: 15,
-        priorityScale: 0.55,
-      });
 
       for (let p = 0; p < room.portals.length; p++) {
         const portal = room.portals[p];
@@ -986,6 +990,7 @@ export class PuzzleRoomSystem {
   }
 
   update(dt, elapsedTime) {
+    if (this.inputState && this.inputState.isPaused()) return;
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     if (safeDt <= 0) return;
 
@@ -1052,12 +1057,7 @@ export class PuzzleRoomSystem {
     this._bursts.length = 0;
 
     for (let i = 0; i < this.rooms.length; i++) {
-      const room = this.rooms[i];
-      for (let r = 0; r < room.resources.length; r++) {
-        if (room.resources[r] && typeof room.resources[r].dispose === 'function') {
-          room.resources[r].dispose();
-        }
-      }
+      this._disposeRoomResources(this.rooms[i]);
     }
     this.rooms.length = 0;
     this._hitMeshes.length = 0;

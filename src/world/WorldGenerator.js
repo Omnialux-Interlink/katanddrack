@@ -233,6 +233,7 @@ export class WorldGenerator {
     this.lastCheckpointDist = 0;
     this.lastSegmentType = '';
     this._lastTurnDir = 1;
+    this._isFastForwarding = false;
 
     this.worldState = {
       distanceMeters: 0,
@@ -307,9 +308,11 @@ export class WorldGenerator {
     chunk.endZ = minZ;
 
     this.chunks.push(chunk);
-    for (let i = 0; i < this._chunkListeners.length; i++) {
-      const fn = this._chunkListeners[i].onCreate;
-      if (fn) fn(chunk);
+    if (!this._isFastForwarding) {
+      for (let i = 0; i < this._chunkListeners.length; i++) {
+        const fn = this._chunkListeners[i].onCreate;
+        if (fn) fn(chunk);
+      }
     }
   }
 
@@ -516,40 +519,44 @@ export class WorldGenerator {
         ? savedDistanceMeters
         : Math.max(0, Math.hypot(targetX, targetZ + 2.5));
 
-    const oldestDist = this.chunks.length > 0 ? this.chunks[0].distanceStart : Infinity;
-    const needsRebuild = this.chunks.length === 0 || targetDist < oldestDist + 4;
-
-    if (needsRebuild) {
-      while (this.chunks.length > 0) {
-        this._disposeChunk(this.chunks.pop());
-      }
-      this.rng = createRng(this.seed);
-      this.segmentCounter = 0;
-      this.cursorPos.set(0, 0, 2);
-      this.cursorYaw = 0;
-      this.generatedDistance = 0;
-      this.lastCheckpointDist = 0;
-      this.lastSegmentType = '';
-      this._lastTurnDir = 1;
-      this.worldState.nextSpecialRoomDistance = this.worldState.specialRoomInterval;
-      this.worldState.specialRoomAnchors = [];
-      this._buildStartingBastion();
+    // Always rebuild cleanly from deterministic seed so 300m Puzzle Rooms match restored mathState
+    while (this.chunks.length > 0) {
+      this._disposeChunk(this.chunks.pop());
     }
+    this.rng = createRng(this.seed);
+    this.segmentCounter = 0;
+    this.cursorPos.set(0, 0, 2);
+    this.cursorYaw = 0;
+    this.generatedDistance = 0;
+    this.lastCheckpointDist = 0;
+    this.lastSegmentType = '';
+    this._lastTurnDir = 1;
+    this.worldState.nextSpecialRoomDistance = this.worldState.specialRoomInterval;
+    this.worldState.specialRoomAnchors = [];
 
     const generateUntilDist = targetDist + 165;
     const keepBehindDist = targetDist - 85;
     let safety = 0;
     const maxSteps = Math.max(260, Math.ceil(generateUntilDist / 8) + 80);
 
-    while (this.generatedDistance < generateUntilDist && safety < maxSteps) {
-      this._generateNextSegment();
-      safety++;
+    try {
+      this._isFastForwarding = 42 < keepBehindDist;
+      this._buildStartingBastion();
 
-      while (this.chunks.length > 4 && this.chunks[0].distanceEnd < keepBehindDist) {
-        const oldest = this.chunks[0];
-        this.chunks.shift();
-        this._disposeChunk(oldest);
+      while (this.generatedDistance < generateUntilDist && safety < maxSteps) {
+        // Skip spawning heavy murals/enemies/collectibles for distant chunks that will be culled immediately
+        this._isFastForwarding = this.generatedDistance + 42 < keepBehindDist;
+        this._generateNextSegment();
+        safety++;
+
+        while (this.chunks.length > 4 && this.chunks[0].distanceEnd < keepBehindDist) {
+          const oldest = this.chunks[0];
+          this.chunks.shift();
+          this._disposeChunk(oldest);
+        }
       }
+    } finally {
+      this._isFastForwarding = false;
     }
 
     while (this.chunks.length > 4 && this.chunks[0].distanceEnd < keepBehindDist) {
@@ -1818,8 +1825,10 @@ export class WorldGenerator {
     this.worldState.specialRoomAnchors.push(anchorDescriptor);
     this.worldState.nextSpecialRoomDistance += this.worldState.specialRoomInterval;
 
-    for (const builder of this._specialRoomBuilders) {
-      builder(anchorDescriptor);
+    if (!this._isFastForwarding) {
+      for (const builder of this._specialRoomBuilders) {
+        builder(anchorDescriptor);
+      }
     }
 
     this._addBackgroundGothicScenery(chunk, midZ);
@@ -1832,6 +1841,12 @@ export class WorldGenerator {
     for (let i = 0; i < this._chunkListeners.length; i++) {
       const fn = this._chunkListeners[i].onDispose;
       if (fn) fn(chunk);
+    }
+
+    if (chunk.type === 'specialRoomAnchor' && this.worldState.specialRoomAnchors.length > 0) {
+      this.worldState.specialRoomAnchors = this.worldState.specialRoomAnchors.filter(
+        (anchor) => anchor.group.parent !== chunk.group
+      );
     }
 
     if (chunk.torches.length > 0) {
